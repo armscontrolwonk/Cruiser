@@ -1,8 +1,19 @@
 """Nuclear Tomahawk reference configuration.
 
-Geometry and masses are from Lewis & Postol (1992), Table A-1. The engine
-is the F107-WR-101 modelled per Lewis-Postol Figure A-2 (their SFC chart),
-which is the closest match to their reported ranges in Table 2.
+Geometry and masses are from Lewis & Postol (1992), Table A-1.
+
+Two calibrations live here (not in framework code):
+
+  1. k_extra = 0.010 added to the pure-wing induced drag. Lewis-Postol
+     Eq. A-4 gives CD = 0.034 + 0.071 CL^2 for the Tomahawk. With AR=6
+     and Raymer Oswald e=0.866, pure-wing k_induced = 1/(pi*6*0.866)
+     = 0.0612. The paper's k of 0.071 implies an additional 0.010 from
+     body-upwash, trim drag, and control-surface induced drag. Setting
+     k_extra=0.010 reproduces Eq. A-4 to within 1 percent.
+
+  2. The engine SFC table in F107_Lewis_Postol is hand-tuned to reproduce
+     Lewis-Postol's Table 2 ranges. This is a calibration, not a derived
+     SFC model. For predictive use on other engines, prefer SpecSheetEngine.
 """
 from __future__ import annotations
 
@@ -10,6 +21,10 @@ from cruiser.geometry import WingBody
 from cruiser.engine import F107_Lewis_Postol
 from cruiser.mass import MassBreakdown, FUEL_DENSITIES
 from cruiser.missile import Missile
+
+
+# Calibration to Lewis-Postol Eq. A-4. See module docstring.
+TOMAHAWK_K_EXTRA = 0.010
 
 
 def nuclear_tomahawk() -> Missile:
@@ -22,6 +37,7 @@ def nuclear_tomahawk() -> Missile:
         tail_wetted_area=0.84,
         tail_thickness_chord=0.083,
         fuselage_wetted_area=9.12,
+        k_extra=TOMAHAWK_K_EXTRA,
     )
 
     # Lewis-Postol Table A-1: gross 1184 kg, usable fuel 513 kg.

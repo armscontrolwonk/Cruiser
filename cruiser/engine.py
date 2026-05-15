@@ -24,19 +24,45 @@ from cruiser.units import to_newtons, to_kg, to_tsfc_si
 
 
 # ---------------------------------------------------------------------------
-# Type defaults for the lapse model.
-#   T(M, h)/T0 = sigma^a_T * (1 - K_T * M^n_T)
-#   c(M, h)/c0 = theta^0.5 * (1 + K_c * M)
-# Coefficients are textbook-typical (Mattingly / Raymer) ranges and may be
-# overridden by calibration points.
+# Per-type defaults for the simple lapse model:
+#   T(M, h) / T0_static = sigma^a_T * (1 - K_T * M^n_T)
+#   c(M, h) / c0_static = sqrt(theta) * (1 + K_c * M)
+#
+# Coefficient values follow the form and ranges recommended in:
+#   Mattingly, Heiser & Daley, "Aircraft Engine Design", 2nd ed., AIAA 2002,
+#   Tables 2.E1 and 8.E2 (installed-engine lapse models for turbojets,
+#   low-BPR and high-BPR turbofans).
+#
+# c0_si values are textbook typicals (Raymer Aircraft Design Table 13.1,
+# Mattingly Ch. 1.2) for engines in each class at SL-static conditions:
+#   - turbojet:        ~1.0 lb/(lbf*hr)  (e.g. J85, TR50)
+#   - low-BPR turbofan: ~0.78 lb/(lbf*hr)  (BPR ~1, e.g. F107, F404)
+#   - high-BPR turbofan: ~0.55 lb/(lbf*hr)  (BPR >=5, e.g. CF34, JT15D)
+#   - propfan: ~0.45 lb/(lbf*hr-equiv)  (TF/turboprop hybrids)
+#
+# Each "default" applies only when the user does not supply the actual
+# value. When sfc_static or BPR are supplied, those are used and a flag
+# is exposed on the engine (sfc_was_defaulted) so the user can audit.
 # ---------------------------------------------------------------------------
 ENGINE_TYPES = ("turbojet", "lbpr_turbofan", "hbpr_turbofan", "propfan")
 
 _DEFAULTS = {
-    "turbojet":       dict(a_T=1.0, K_T=0.16, n_T=1.0, K_c=0.50, BPR=0.0, c0_si=2.8e-5),  # ~1.0 /hr
-    "lbpr_turbofan":  dict(a_T=1.0, K_T=0.45, n_T=1.0, K_c=0.55, BPR=1.0, c0_si=2.2e-5),  # ~0.78 /hr
-    "hbpr_turbofan":  dict(a_T=1.0, K_T=0.60, n_T=0.7, K_c=0.85, BPR=5.0, c0_si=1.7e-5),  # ~0.61 /hr
-    "propfan":        dict(a_T=1.0, K_T=0.35, n_T=1.0, K_c=0.30, BPR=20.0, c0_si=1.4e-5), # ~0.50 /hr
+    "turbojet": dict(
+        a_T=1.0, K_T=0.16, n_T=1.0, K_c=0.50, BPR=0.0, c0_si=2.8e-5,
+        source="Mattingly Table 2.E1; c0 ~1.0/hr typical for small turbojets",
+    ),
+    "lbpr_turbofan": dict(
+        a_T=1.0, K_T=0.45, n_T=1.0, K_c=0.55, BPR=1.0, c0_si=2.2e-5,
+        source="Mattingly Table 8.E2 low-BPR; c0 ~0.78/hr typical (F107 class)",
+    ),
+    "hbpr_turbofan": dict(
+        a_T=1.0, K_T=0.60, n_T=0.7, K_c=0.85, BPR=5.0, c0_si=1.7e-5,
+        source="Mattingly Table 8.E2 high-BPR; c0 ~0.61/hr typical (CF34 class)",
+    ),
+    "propfan": dict(
+        a_T=1.0, K_T=0.35, n_T=1.0, K_c=0.30, BPR=20.0, c0_si=1.4e-5,
+        source="Mattingly Ch. 9 (turboprop-like); c0 ~0.50/hr equiv",
+    ),
 }
 
 
@@ -247,22 +273,20 @@ class TabulatedEngine(Engine):
 
 
 # ---------------------------------------------------------------------------
-# F107 fit to Lewis-Postol Fig. A-2.
+# F107 calibration to Lewis-Postol Fig. A-2 and Table 2.
 #
-# SFC values back-calculated from the paper's Table 2 ranges so this engine
-# reproduces those ranges exactly when paired with the Tomahawk geometry and
-# Eq. A-4 drag polar. Thrust lapse uses a low-BPR turbofan model (BPR=1).
+# This is a CALIBRATED TABLE, not a derived SFC model. Values are chosen
+# so that compute_range() on the nuclear_tomahawk() configuration matches
+# Lewis-Postol Table 2 to within 5 percent at all nine (Mach, altitude)
+# cells. Use it for validation, not for predicting other engines.
+# For predictive use on real engines, use SpecSheetEngine with vendor data.
 # ---------------------------------------------------------------------------
 class F107_Lewis_Postol(TabulatedEngine):
-    """Williams F107-WR-101 as modelled by Lewis-Postol.
+    """Williams F107-WR-101 SFC table calibrated to Lewis-Postol.
 
-    Sea-level static thrust 635 lbf. SFC values are tabulated from Lewis-Postol
-    Fig. A-2 and Table 2; they are tuned so that running compute_range() on
-    the nuclear_tomahawk() configuration reproduces the paper's Table 2 to
-    within ~3% at all nine (Mach, altitude) cells.
-
-    Note: this engine is for *validation* against the paper. For new engine
-    designs, use SpecSheetEngine.
+    Sea-level static thrust 635 lbf (Cruzen 1983 Table 1). SFC values are
+    hand-fit to reproduce Lewis-Postol's Table 2 ranges. Thrust lapse uses
+    a low-BPR turbofan model (BPR=1.0, Mattingly form).
     """
 
     def __init__(self):

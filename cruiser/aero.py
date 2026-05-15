@@ -1,15 +1,34 @@
 """Drag polar build-up.
 
-C_D = C_Dp + C_L^2 / (pi * AR * e)
+  C_D = C_Dp + k * C_L^2,    k = k_induced + k_extra
 
-Parasite drag is built up from component skin-friction and form factors:
+Parasite drag from component skin-friction and form factors:
   C_Dp = (1/S_ref) * sum_i [ C_f,i * FF_i * Q_i * S_wet,i ]
          + misc fraction
          + inlet/protuberance increments
 
-Oswald efficiency e uses Raymer's straight-wing approximation:
-  e = 1.78 * (1 - 0.045 AR^0.68) - 0.64    (AR > 3)
-For high-sweep wings, multiply by cos(sweep)^0.15 (small correction).
+Drag due to lift has two parts:
+  k_induced = 1 / (pi * AR * e)        ; pure lifting-line induced drag
+  k_extra                              ; geometry.k_extra; captures trim,
+                                       ; body-upwash, control-surface and
+                                       ; other CL^2 effects not in e_wing.
+
+Oswald efficiency uses Raymer's straight-wing approximation:
+  e = 1.78 * (1 - 0.045 AR^0.68) - 0.64    (AR > 3, Raymer Eq. 12.49)
+With a small sweep correction cos(Lambda)^0.15.
+
+NOTE: Raymer's e is a "wing alone" estimate. For complete configurations
+with bodies, tails, and control surfaces, the EFFECTIVE drag-due-to-lift
+slope is typically 15-25 percent higher than 1/(pi*AR*e_Raymer). The
+extra contribution belongs in geometry.k_extra so it is named and
+sourced rather than hidden inside a fudged e.
+
+References:
+  - Raymer, D.P., "Aircraft Design: A Conceptual Approach", 6th ed., AIAA,
+    Chapter 12 (drag polar) and Eq. 12.49 (Oswald e).
+  - Shevell, R.S., "Fundamentals of Flight", 2nd ed., Chapter 11
+    (component drag build-up).
+  - Hoerner, S.F., "Fluid-Dynamic Drag", 1965 (form factors).
 """
 from __future__ import annotations
 
@@ -20,14 +39,22 @@ from cruiser.atmosphere import ISA
 from cruiser.geometry import Geometry, Component
 
 
+# Cited assumptions; users may override at call-site if they have reason.
+# Lewis-Postol (1992) Note 2 of Appendix A use 10 percent for misc drag
+# (inlet, interference, trim, control surfaces, antennas).
+DEFAULT_MISC_FRACTION = 0.10
+
+
 @dataclass
 class DragPolar:
-    CDp: float          # parasite drag coefficient
-    k: float            # induced-drag factor (1 / (pi*AR*e))
+    CDp: float                  # total parasite drag coefficient
+    k: float                    # total drag-due-to-lift = k_induced + k_extra
+    k_induced: float            # 1 / (pi * AR * e)
+    k_extra: float              # geometry.k_extra (trim, upwash, etc.)
     AR: float
-    e: float
+    e: float                    # Raymer Oswald efficiency, wing-alone
     S_ref: float
-    components_CDp: dict          # per-component contribution
+    components_CDp: dict        # per-component parasite drag
     M: float = 0.0
     h: float = 0.0
 
@@ -47,7 +74,8 @@ class DragPolar:
         return 0.5 / math.sqrt(self.CDp * self.k)
 
     def __repr__(self) -> str:
-        return (f"DragPolar(CDp={self.CDp:.4f}, k={self.k:.4f}, "
+        return (f"DragPolar(CDp={self.CDp:.4f}, k={self.k:.4f} "
+                f"[induced={self.k_induced:.4f}, extra={self.k_extra:.4f}], "
                 f"e={self.e:.3f}, AR={self.AR:.2f})")
 
 
@@ -84,18 +112,27 @@ def build_drag_polar(
     geom: Geometry,
     M: float,
     h: float,
-    misc_fraction: float = 0.10,
+    misc_fraction: float | None = None,
     inlet_loss: float = 0.0,
 ) -> DragPolar:
     """Build a drag polar at a given Mach and altitude.
 
-    misc_fraction: bookkeeping fraction added to summed-component C_Dp to
-        cover interference, trim, control-surface, and antenna drag.
-        Lewis-Postol use 10%.
+    Parameters
+    ----------
+    misc_fraction : added to summed-component C_Dp to cover interference,
+        trim drag, control-surface drag, and antennas. Default
+        DEFAULT_MISC_FRACTION = 0.10 (Lewis-Postol 1992 Note 2).
+    inlet_loss : additive C_Dp increment (referenced to S_ref) for inlet
+        spillage, plume effects, or other documented protrusions.
 
-    inlet_loss: explicit additive contribution to C_Dp (referenced to S_ref)
-        for inlet spillage, plume effects, etc.
+    The drag-due-to-lift coefficient is
+        k = 1/(pi*AR*e_Raymer) + geom.k_extra
+    where geom.k_extra is the named, sourced contribution from trim drag,
+    body-upwash and other CL^2 terms not in pure wing induced drag.
     """
+    if misc_fraction is None:
+        misc_fraction = DEFAULT_MISC_FRACTION
+
     atmo = ISA.at(h)
     if M < 1e-6:
         M_eval = 1e-6
@@ -122,9 +159,11 @@ def build_drag_polar(
         CDp_sum += contrib
 
     CDp = CDp_sum * (1.0 + misc_fraction) + inlet_loss
-    e = _oswald_e(geom.AR, geom.sweep) * geom.e_factor
-    k = 1.0 / (math.pi * geom.AR * e)
+    e = _oswald_e(geom.AR, geom.sweep)
+    k_induced = 1.0 / (math.pi * geom.AR * e)
+    k = k_induced + geom.k_extra
     return DragPolar(
-        CDp=CDp, k=k, AR=geom.AR, e=e, S_ref=geom.S_ref,
+        CDp=CDp, k=k, k_induced=k_induced, k_extra=geom.k_extra,
+        AR=geom.AR, e=e, S_ref=geom.S_ref,
         components_CDp=parts, M=M, h=h,
     )

@@ -8,6 +8,12 @@ Each class exposes the geometric quantities the drag-polar builder needs:
   - AR:           aspect ratio (lifting-surface)
   - sweep:        quarter-chord sweep [rad]
   - volume_internal: usable internal volume for fuel sizing [m^3] (optional)
+  - k_extra:      additional drag-due-to-lift coefficient (added to
+                  k_induced = 1/(pi*AR*e) by aero.build_drag_polar).
+                  Captures trim drag, body-upwash, and control-surface
+                  CL^2 terms not represented by Oswald efficiency alone.
+                  Default 0; reference configs may set a non-zero value
+                  calibrated to a published polar.
 """
 from __future__ import annotations
 
@@ -16,6 +22,33 @@ from typing import Literal
 import math
 
 from cruiser.units import to_meters
+
+
+# ---------------------------------------------------------------------------
+# Named module-level constants. These are configuration assumptions, not
+# physical laws; each has a citation or rationale and can be overridden by
+# the user.
+# ---------------------------------------------------------------------------
+
+# Usable internal volume fractions, by archetype. The complement is taken
+# up by the warhead, engine, guidance, gas tanks, plumbing, structure, and
+# unusable corners. Numbers from Raymer's "Aircraft Design: A Conceptual
+# Approach" 6th ed., Table 19.1 (UAV/missile category) and Tomahawk
+# mass-properties summaries (General Dynamics GDC-AUR-89-052).
+DEFAULT_USABLE_VOLUME_FRACTION = {
+    "wing_body":   0.45,
+    "lifting_body": 0.42,
+    "flying_wing":  0.35,
+}
+
+# Wing wetted-area factor. For thin airfoils, S_wet/S_planform ~ 2.03-2.07
+# (Raymer Eq. 12.27, with thickness correction). We use 2.04.
+WETTED_AREA_RATIO_WING = 2.04
+
+# Fuselage wetted-area reduction from cylinder approximation (accounts for
+# tapered nose and tail). Raymer Ch. 6 suggests 0.93-0.97 for cylindrical
+# missile bodies.
+FUSELAGE_WETTED_AREA_CYLINDER_FACTOR = 0.95
 
 
 @dataclass
@@ -42,9 +75,11 @@ class Geometry:
     length: float | None = None
     diameter: float | None = None
     span: float | None = None
-    e_factor: float = 1.0       # multiplier on Raymer Oswald e; <1 for
-                                # configurations with body-upwash interference
-                                # or non-elliptic loading.
+    # Additional CL^2-dependent drag coefficient (referenced to S_ref).
+    # Captures trim, body-upwash, and control-surface induced drag not
+    # included in the pure-wing 1/(pi*AR*e) term. Default 0 — set by
+    # reference-config builders when calibrated to a published polar.
+    k_extra: float = 0.0
 
     def total_wetted_area(self) -> float:
         return sum(c.wetted_area for c in self.components)
@@ -55,6 +90,9 @@ class Geometry:
 # tail. The fuselage carries no lift (S_ref = wing area).
 # ---------------------------------------------------------------------------
 class WingBody(Geometry):
+    """Tomahawk-class wing-body. Cylindrical fuselage carries no lift;
+    reference area is the wing planform."""
+
     def __init__(
         self,
         length, diameter, wing_span, wing_chord,
@@ -64,7 +102,8 @@ class WingBody(Geometry):
         wing_sweep_deg: float = 0.0,
         fuselage_wetted_area=None,
         inlet_capture_area=None,
-        usable_volume_fraction: float = 0.45,
+        usable_volume_fraction: float | None = None,
+        k_extra: float = 0.0,
     ):
         L = to_meters(length)
         D = to_meters(diameter)
@@ -73,19 +112,21 @@ class WingBody(Geometry):
         S_wing = b * c
         AR = b * b / S_wing
         sweep = math.radians(wing_sweep_deg)
+        if usable_volume_fraction is None:
+            usable_volume_fraction = DEFAULT_USABLE_VOLUME_FRACTION["wing_body"]
 
-        # Fuselage wetted area: provided, or estimated as a cylinder with
-        # hemispherical-ish endcap correction.
+        # Fuselage wetted area: user-provided or estimated as a cylinder
+        # corrected for tapered endcaps (Raymer Ch. 6).
         if fuselage_wetted_area is not None:
-            S_wet_fuse = to_meters(fuselage_wetted_area) ** 2 if False else float(fuselage_wetted_area)
+            S_wet_fuse = float(fuselage_wetted_area)
         else:
-            S_wet_fuse = math.pi * D * L * 0.95  # ~5% reduction for tapered ends
+            S_wet_fuse = math.pi * D * L * FUSELAGE_WETTED_AREA_CYLINDER_FACTOR
 
-        # Wing wetted area: ~2.04 * exposed planform for thin wings.
-        # The "exposed" planform excludes the part hidden by the fuselage.
+        # Wing wetted area: WETTED_AREA_RATIO_WING * exposed planform.
+        # "Exposed" planform excludes the part inside the fuselage.
         exposed_frac = max(0.0, (b - D) / b)
         S_wing_exposed = S_wing * exposed_frac
-        S_wet_wing = 2.04 * S_wing_exposed
+        S_wet_wing = WETTED_AREA_RATIO_WING * S_wing_exposed
 
         # Tail.
         if tail_wetted_area is None:
@@ -122,9 +163,7 @@ class WingBody(Geometry):
             S_ref=S_wing, AR=AR, sweep=sweep, components=components,
             length=L, diameter=D, span=b,
             volume_internal=usable_volume_fraction * volume_fuse,
-            # Body-mounted wings on a slender fuselage suffer ~15% e penalty
-            # from upwash interference and non-elliptic loading.
-            e_factor=0.85,
+            k_extra=k_extra,
         )
 
 
@@ -133,14 +172,18 @@ class WingBody(Geometry):
 # so the effective S_ref combines wing + fuselage projected planform.
 # ---------------------------------------------------------------------------
 class LiftingBody(Geometry):
+    """ACM-style lifting body. Chined fuselage adds lift area; effective
+    S_ref combines wing planform and a fraction of the body planform."""
+
     def __init__(
         self,
         length, body_width, body_height, wing_span, wing_chord,
         wing_thickness_chord: float = 0.08,
         tail_wetted_area=None,
         wing_sweep_deg: float = 30.0,
-        usable_volume_fraction: float = 0.42,
-        chine_lift_factor: float = 0.30,
+        usable_volume_fraction: float | None = None,
+        chine_lift_factor: float = 0.20,
+        k_extra: float = 0.0,
     ):
         L = to_meters(length)
         W = to_meters(body_width)
@@ -148,8 +191,13 @@ class LiftingBody(Geometry):
         b = to_meters(wing_span)
         c = to_meters(wing_chord)
         S_wing = b * c
-        # Effective reference area: wing + a fraction of the fuselage planform
-        # (chine_lift_factor models how much lift the body contributes).
+        if usable_volume_fraction is None:
+            usable_volume_fraction = DEFAULT_USABLE_VOLUME_FRACTION["lifting_body"]
+        # Effective reference area: wing + fraction of body planform.
+        # chine_lift_factor = fraction of body planform that contributes
+        # usable lift at cruise CL. Range 0.15-0.30 for chined missile
+        # fuselages per Raymer Ch. 12 (slender body theory). Defaults to
+        # 0.20; user can override if a stronger or weaker chine is fitted.
         S_body_plan = L * W
         S_ref = S_wing + chine_lift_factor * S_body_plan
         # Effective span includes the body width.
@@ -191,7 +239,7 @@ class LiftingBody(Geometry):
             S_ref=S_ref, AR=AR, sweep=sweep, components=components,
             length=L, diameter=D_equiv, span=b,
             volume_internal=usable_volume_fraction * volume_body,
-            e_factor=0.78,
+            k_extra=k_extra,
         )
 
 
@@ -199,19 +247,24 @@ class LiftingBody(Geometry):
 # Flying wing: tailless, single lifting surface, no separate fuselage.
 # ---------------------------------------------------------------------------
 class FlyingWing(Geometry):
+    """Tailless flying wing — a single lifting surface, no fuselage."""
+
     def __init__(
         self,
         span, mean_chord, thickness_chord: float = 0.10,
         sweep_deg: float = 25.0,
-        usable_volume_fraction: float = 0.35,
+        usable_volume_fraction: float | None = None,
+        k_extra: float = 0.0,
     ):
         b = to_meters(span)
         c = to_meters(mean_chord)
         S = b * c
         AR = b * b / S
         sweep = math.radians(sweep_deg)
-        # Wetted area ~ 2.04 * planform, no fuselage exclusion.
-        S_wet = 2.04 * S
+        if usable_volume_fraction is None:
+            usable_volume_fraction = DEFAULT_USABLE_VOLUME_FRACTION["flying_wing"]
+        # Wetted area: WETTED_AREA_RATIO_WING * planform, no fuselage exclusion.
+        S_wet = WETTED_AREA_RATIO_WING * S
 
         components = [
             Component(
@@ -226,5 +279,5 @@ class FlyingWing(Geometry):
             S_ref=S, AR=AR, sweep=sweep, components=components,
             length=c, diameter=thickness_chord * c, span=b,
             volume_internal=usable_volume_fraction * vol_box,
-            e_factor=0.95,
+            k_extra=k_extra,
         )

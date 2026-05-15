@@ -142,6 +142,57 @@ python examples/datasheet_engines.py
 python examples/engine_equilibrium.py
 ```
 
+## Calibrations and assumptions
+
+Every "magic number" in the model is named, sourced, and overrideable.
+The full list:
+
+**Framework defaults** (in `cruiser/geometry.py`, `cruiser/aero.py`,
+`cruiser/mass.py`, `cruiser/engine.py`):
+
+| Constant | Value | Source |
+|---|---|---|
+| `DEFAULT_MISC_FRACTION` (aero) | 0.10 | Lewis-Postol 1992 Note 2, Appendix A |
+| `WETTED_AREA_RATIO_WING` | 2.04 | Raymer Eq. 12.27 |
+| `FUSELAGE_WETTED_AREA_CYLINDER_FACTOR` | 0.95 | Raymer Ch. 6, tapered endcap |
+| `DEFAULT_USABLE_VOLUME_FRACTION["wing_body"]` | 0.45 | Raymer Table 19.1, Tomahawk GDC-AUR-89-052 |
+| `DEFAULT_USABLE_VOLUME_FRACTION["lifting_body"]` | 0.42 | Raymer Table 19.1 (chined airframes) |
+| `DEFAULT_USABLE_VOLUME_FRACTION["flying_wing"]` | 0.35 | Raymer Table 19.1 (flying-wing) |
+| `DEFAULT_AIRFRAME_AREAL_DENSITY` | 12 kg/m² | Raymer Ch. 15 (aluminium semi-monocoque) |
+| `DEFAULT_FUEL_SYSTEM_FRACTION` | 0.10 | Lewis-Postol Table A-1 footnote |
+| `DEFAULT_GUIDANCE_MASS_NUCLEAR_KG` | 45 kg | Lewis-Postol Table A-1 footnote (TERCOM) |
+| Per-engine-type SFC and lapse coefficients | various | Mattingly *Aircraft Engine Design* Tables 2.E1 and 8.E2 |
+
+**Oswald efficiency:** Computed from Raymer's wing-alone formula
+$e = 1.78(1 - 0.045\,AR^{0.68}) - 0.64$ (Eq. 12.49) with a small sweep
+correction. **This is the wing-alone value.** Real configurations with
+bodies, tails, and control surfaces have an *effective* induced-drag
+factor 15–25% higher than $1/(\pi\,AR\,e_\text{Raymer})$. That extra
+contribution is exposed as `geometry.k_extra`, defaulting to 0 in
+generic geometry but set explicitly per missile in the reference
+configurations.
+
+**Per-missile calibrations** (in `cruiser/missiles/`):
+
+| Missile | `k_extra` | Source |
+|---|---|---|
+| Tomahawk | 0.010 | Calibrated to Lewis-Postol Eq. A-4 ($C_D = 0.034 + 0.071\,C_L^2$) |
+| Kh-55 / Kh-101 | 0.010 | By geometric analogy to Tomahawk (no published polar) |
+| Storm Shadow / SCALP | 0.015 | Order-of-magnitude estimate per Raymer Ch. 12 (no published polar) |
+
+**The F107 SFC table** in `engine.F107_Lewis_Postol` is a *calibrated table*,
+hand-fit to reproduce Lewis-Postol's Table 2 ranges. It is not a derived
+SFC model from engine cycle analysis; it exists so the validation harness
+can exercise the geometry, aero, and integrator code against the paper.
+For predictive use on real engines, use `SpecSheetEngine` with vendor data.
+
+When the model output is uncertain, it is usually because of:
+- The k_extra estimate (uncertainty ~0.005–0.020)
+- The SFC defaults when vendor data is missing (uncertainty ~15%)
+- The fuel-system fraction and airframe areal density (uncertainty ~20%)
+
+These dominate the final-range uncertainty for any non-Tomahawk missile.
+
 ## Reference
 
 George N. Lewis and Theodore A. Postol, "Long-range Nuclear Cruise Missiles

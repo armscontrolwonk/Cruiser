@@ -1,8 +1,12 @@
 """Storm Shadow / SCALP-EG (MBDA, Anglo-French air-launched cruise missile).
 
-Engine: Microturbo TR50 turbojet per the datasheet shown to us. The
-airframe is a faceted lifting-body shape; we model it as a lifting body
-with modest chine lift.
+Engine: Microturbo TR50 turbojet per the vendor datasheet. The airframe
+is a faceted lifting-body shape with chine lift.
+
+k_extra: 0.015. Larger than Tomahawk because lifting-body configurations
+have higher trim drag (long body moment arm) and more interference. No
+measured polar is published; this is an order-of-magnitude estimate
+following Raymer Ch. 12 guidance for non-clean configurations.
 """
 from __future__ import annotations
 
@@ -10,6 +14,9 @@ from cruiser.geometry import LiftingBody
 from cruiser.engine import SpecSheetEngine
 from cruiser.mass import MassBreakdown, FUEL_DENSITIES, estimate_mass
 from cruiser.missile import Missile
+
+
+STORM_SHADOW_K_EXTRA = 0.015
 
 
 def storm_shadow() -> Missile:
@@ -21,7 +28,7 @@ def storm_shadow() -> Missile:
         wing_chord="0.40 m",
         wing_thickness_chord=0.07,
         wing_sweep_deg=35.0,
-        chine_lift_factor=0.20,
+        k_extra=STORM_SHADOW_K_EXTRA,
     )
 
     engine = SpecSheetEngine(

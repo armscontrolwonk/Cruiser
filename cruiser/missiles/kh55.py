@@ -1,8 +1,13 @@
 """Kh-55 / Kh-101 family (Russian long-range subsonic cruise missile).
 
-Powered by the Saturn NPO 36MT turbofan (Kh-101) per the datasheet shown
-to us. Geometry is from open sources; airframe is wing-body like Tomahawk
-but slightly larger.
+Powered by the Saturn NPO 36MT turbofan (Kh-101) per the vendor datasheet.
+Geometry is from open sources; airframe is wing-body like Tomahawk but
+slightly larger.
+
+k_extra: 0.010, same value as Tomahawk. Justified because the Kh-55
+configuration is geometrically analogous (cylindrical fuselage, body-
+mounted pop-out wing, cruciform tail). No measured polar is published
+for the Kh-55 to calibrate against; this is an analogy estimate.
 """
 from __future__ import annotations
 
@@ -10,6 +15,9 @@ from cruiser.geometry import WingBody
 from cruiser.engine import SpecSheetEngine
 from cruiser.mass import MassBreakdown, FUEL_DENSITIES, estimate_mass
 from cruiser.missile import Missile
+
+
+KH55_K_EXTRA = 0.010   # by analogy to Tomahawk; no measured polar published
 
 
 def kh55(*, conventional: bool = False) -> Missile:
@@ -20,6 +28,7 @@ def kh55(*, conventional: bool = False) -> Missile:
         wing_chord="0.46 m",
         wing_thickness_chord=0.10,
         fuselage_wetted_area=11.0,
+        k_extra=KH55_K_EXTRA,
     )
 
     engine = SpecSheetEngine(
